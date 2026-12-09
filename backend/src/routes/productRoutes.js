@@ -1,7 +1,7 @@
 const express = require('express');
 const db = require('../db');
 const { authenticate, authorize } = require('../middleware/auth');
-const { uploadImage } = require('../middleware/upload');
+const { uploadImage, isSupportedImageBuffer } = require('../middleware/upload');
 const cloudinaryService = require('../services/cloudinaryService');
 
 const router = express.Router();
@@ -39,7 +39,7 @@ function validateProductFields({ name, description, price, stock, category }, is
   }
   if (!isPartial || price !== undefined) {
     const numPrice = price === '' || price === null ? NaN : Number(price);
-    if (Number.isNaN(numPrice) || numPrice < 0) {
+    if (!Number.isFinite(numPrice) || numPrice < 0) {
       errors.push('Price must be a non-negative number.');
     }
   }
@@ -227,6 +227,9 @@ router.post(
       if (errors.length > 0) {
         return res.status(400).json({ error: errors.join(' ') });
       }
+      if (!isSupportedImageBuffer(req.file.buffer)) {
+        return res.status(400).json({ error: 'Uploaded file is not a supported image.' });
+      }
 
       const uploaded = await cloudinaryService.uploadBufferToCloudinary(req.file.buffer);
 
@@ -292,6 +295,9 @@ router.put(
       let nextPublicId = existing.image_public_id;
 
       if (req.file) {
+        if (!isSupportedImageBuffer(req.file.buffer)) {
+          return res.status(400).json({ error: 'Uploaded file is not a supported image.' });
+        }
         const uploaded = await cloudinaryService.uploadBufferToCloudinary(req.file.buffer);
         nextImageUrl = uploaded.url;
         nextPublicId = uploaded.publicId;

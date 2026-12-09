@@ -1,5 +1,6 @@
 const bcrypt = require('bcryptjs');
 const db = require('./index');
+const env = require('../config/env');
 
 const DEMO_USERS = [
   {
@@ -113,6 +114,10 @@ const DEMO_PRODUCTS = [
 
 async function seedDatabase({ force = false } = {}) {
   await db.initSchema();
+
+  if (env.nodeEnv === 'production') {
+    return { seeded: false, reason: 'Demo seeding is disabled in production.' };
+  }
 
   const existingUsers = await db.queryOne('SELECT COUNT(*) AS count FROM users');
   if (!force && Number(existingUsers.count) > 0) {

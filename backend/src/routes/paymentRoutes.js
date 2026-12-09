@@ -4,10 +4,12 @@ const env = require('../config/env');
 const { authenticate } = require('../middleware/auth');
 const { AppError } = require('../middleware/errorHandler');
 const razorpayService = require('../services/razorpayService');
+const { createRateLimit } = require('../middleware/rateLimit');
 
 const router = express.Router();
 
 router.use(authenticate);
+router.use(createRateLimit({ windowMs: 15 * 60 * 1000, max: 30 }));
 
 router.get('/config', (_req, res) => {
   return res.json({

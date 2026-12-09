@@ -2,8 +2,11 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const db = require('../db');
 const { authenticate, signToken } = require('../middleware/auth');
+const { createRateLimit } = require('../middleware/rateLimit');
 
 const router = express.Router();
+router.use('/login', createRateLimit({ windowMs: 15 * 60 * 1000, max: 20 }));
+router.use('/register', createRateLimit({ windowMs: 60 * 60 * 1000, max: 10 }));
 
 function sanitizeUser(user) {
   return {
@@ -19,14 +22,14 @@ router.post('/register', async (req, res, next) => {
   try {
     const { name, email, password } = req.body || {};
 
-    if (!name || typeof name !== 'string' || name.trim().length < 2) {
-      return res.status(400).json({ error: 'Name must be at least 2 characters.' });
+    if (!name || typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 120) {
+      return res.status(400).json({ error: 'Name must be between 2 and 120 characters.' });
     }
     if (!email || typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       return res.status(400).json({ error: 'Please provide a valid email address.' });
     }
-    if (!password || typeof password !== 'string' || password.length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    if (!password || typeof password !== 'string' || password.length < 6 || password.length > 72) {
+      return res.status(400).json({ error: 'Password must be between 6 and 72 characters.' });
     }
 
     const normalizedEmail = email.trim().toLowerCase();

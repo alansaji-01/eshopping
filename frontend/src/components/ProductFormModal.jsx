@@ -39,6 +39,14 @@ export default function ProductFormModal({ isOpen, onClose, initialProduct = nul
     setError('');
   }, [isOpen, initialProduct]);
 
+  useEffect(() => {
+    return () => {
+      if (previewUrl && previewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
+
   if (!isOpen) return null;
 
   const handleFileChange = (e) => {

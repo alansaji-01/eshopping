@@ -22,4 +22,18 @@ const env = {
   },
 };
 
+if (env.nodeEnv === 'production') {
+  if (!env.databaseUrl || !env.databaseUrl.startsWith('postgres')) {
+    throw new Error('DATABASE_URL must be a PostgreSQL connection string in production.');
+  }
+  if (
+    !env.jwtSecret ||
+    env.jwtSecret === 'dev_insecure_jwt_secret_change_me' ||
+    env.jwtSecret.startsWith('your_') ||
+    env.jwtSecret.length < 32
+  ) {
+    throw new Error('JWT_SECRET must be set to a secure value of at least 32 characters in production.');
+  }
+}
+
 module.exports = env;

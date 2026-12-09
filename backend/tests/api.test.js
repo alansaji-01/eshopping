@@ -29,6 +29,10 @@ cloudinaryService.uploadBufferToCloudinary = async (buffer) => {
 cloudinaryService.deleteFromCloudinary = async () => {};
 
 let rzpOrderCounter = 0;
+const validPngBuffer = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  'base64'
+);
 razorpayService.createOrder = async ({ amountPaise, currency = 'INR', receipt }) => {
   rzpOrderCounter += 1;
   return {
@@ -107,13 +111,27 @@ test('RBAC: backend blocks unauthorized roles and enforces sales ownership', asy
     .field('price', '100')
     .field('stock', '5')
     .field('category', 'Electronics')
-    .attach('image', Buffer.from('fake-png-bytes'), {
+    .attach('image', validPngBuffer, {
       filename: 'test.png',
       contentType: 'image/png',
     });
   assert.equal(userCreateRes.status, 403);
 
   // Sales1 creates a product with multipart image streamed to Cloudinary
+  const invalidImageRes = await request(app)
+    .post('/api/products')
+    .set('Authorization', `Bearer ${sales1Session.token}`)
+    .field('name', 'Invalid Image Item')
+    .field('description', 'This upload must be rejected')
+    .field('price', '100')
+    .field('stock', '5')
+    .field('category', 'Electronics')
+    .attach('image', Buffer.from('not-an-image'), {
+      filename: 'fake.png',
+      contentType: 'image/png',
+    });
+  assert.equal(invalidImageRes.status, 400);
+
   const createRes = await request(app)
     .post('/api/products')
     .set('Authorization', `Bearer ${sales1Session.token}`)
@@ -122,7 +140,7 @@ test('RBAC: backend blocks unauthorized roles and enforces sales ownership', asy
     .field('price', '1500')
     .field('stock', '10')
     .field('category', 'Electronics')
-    .attach('image', Buffer.from('fake-png-bytes'), {
+    .attach('image', validPngBuffer, {
       filename: 'gadget.png',
       contentType: 'image/png',
     });

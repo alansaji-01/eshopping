@@ -99,24 +99,26 @@ export default function LoginPage({ onToast }) {
           </button>
         </form>
 
-        <div className="mt-6 border-t border-slate-100 pt-5">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
-            <KeyRound className="h-3.5 w-3.5 text-indigo-500" />
-            <span>Quick-Fill Demo Role Accounts</span>
+        {!import.meta.env.PROD && (
+          <div className="mt-6 border-t border-slate-100 pt-5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+              <KeyRound className="h-3.5 w-3.5 text-indigo-500" />
+              <span>Quick-Fill Demo Role Accounts</span>
+            </div>
+            <div className="mt-2.5 grid grid-cols-3 gap-2">
+              {DEMO_CREDENTIALS.map((cred) => (
+                <button
+                  key={cred.label}
+                  type="button"
+                  onClick={() => applyDemo(cred)}
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 cursor-pointer"
+                >
+                  {cred.label}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="mt-2.5 grid grid-cols-3 gap-2">
-            {DEMO_CREDENTIALS.map((cred) => (
-              <button
-                key={cred.label}
-                type="button"
-                onClick={() => applyDemo(cred)}
-                className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 cursor-pointer"
-              >
-                {cred.label}
-              </button>
-            ))}
-          </div>
-        </div>
+        )}
 
         <p className="mt-6 text-center text-xs text-slate-500">
           New here?{' '}
