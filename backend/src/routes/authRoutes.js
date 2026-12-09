@@ -25,11 +25,21 @@ router.post('/register', async (req, res, next) => {
     if (!name || typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 120) {
       return res.status(400).json({ error: 'Name must be between 2 and 120 characters.' });
     }
-    if (!email || typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    if (
+      !email ||
+      typeof email !== 'string' ||
+      email.trim().length > 255 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+    ) {
       return res.status(400).json({ error: 'Please provide a valid email address.' });
     }
-    if (!password || typeof password !== 'string' || password.length < 6 || password.length > 72) {
-      return res.status(400).json({ error: 'Password must be between 6 and 72 characters.' });
+    if (
+      !password ||
+      typeof password !== 'string' ||
+      password.length < 8 ||
+      Buffer.byteLength(password, 'utf8') > 72
+    ) {
+      return res.status(400).json({ error: 'Password must be at least 8 characters and at most 72 bytes.' });
     }
 
     const normalizedEmail = email.trim().toLowerCase();
@@ -51,6 +61,9 @@ router.post('/register', async (req, res, next) => {
       user: sanitizeUser(created),
     });
   } catch (error) {
+    if (String(error.code || '').includes('UNIQUE') || error.code === '23505') {
+      return res.status(409).json({ error: 'An account with this email already exists.' });
+    }
     return next(error);
   }
 });
@@ -58,8 +71,13 @@ router.post('/register', async (req, res, next) => {
 router.post('/login', async (req, res, next) => {
   try {
     const { email, password } = req.body || {};
-    if (!email || !password) {
-      return res.status(400).json({ error: 'Email and password are required.' });
+    if (
+      typeof email !== 'string' ||
+      email.length > 255 ||
+      typeof password !== 'string' ||
+      Buffer.byteLength(password, 'utf8') > 72
+    ) {
+      return res.status(400).json({ error: 'A valid email and password are required.' });
     }
 
     const normalizedEmail = String(email).trim().toLowerCase();
@@ -89,6 +107,46 @@ router.post('/login', async (req, res, next) => {
 
 router.get('/me', authenticate, (req, res) => {
   return res.json({ user: sanitizeUser(req.user) });
+});
+
+router.patch('/me', authenticate, async (req, res, next) => {
+  try {
+    const { name, email } = req.body || {};
+    if (
+      typeof name !== 'string' ||
+      name.trim().length < 2 ||
+      name.trim().length > 120
+    ) {
+      return res.status(400).json({ error: 'Name must be between 2 and 120 characters.' });
+    }
+    if (
+      typeof email !== 'string' ||
+      email.trim().length > 255 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+    ) {
+      return res.status(400).json({ error: 'Please provide a valid email address.' });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const existing = await db.queryOne(
+      'SELECT id FROM users WHERE email = $1 AND id <> $2',
+      [normalizedEmail, req.user.id]
+    );
+    if (existing) {
+      return res.status(409).json({ error: 'An account with this email already exists.' });
+    }
+
+    const updated = await db.queryOne(
+      'UPDATE users SET name = $1, email = $2 WHERE id = $3 RETURNING id, name, email, role, created_at',
+      [name.trim(), normalizedEmail, req.user.id]
+    );
+    return res.json({ user: sanitizeUser(updated) });
+  } catch (error) {
+    if (String(error.code || '').includes('UNIQUE') || error.code === '23505') {
+      return res.status(409).json({ error: 'An account with this email already exists.' });
+    }
+    return next(error);
+  }
 });
 
 module.exports = router;

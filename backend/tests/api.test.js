@@ -9,6 +9,7 @@ process.env.DATABASE_URL = '';
 process.env.JWT_SECRET = 'test_jwt_secret_key';
 process.env.RAZORPAY_KEY_ID = 'rzp_test_mock_key';
 process.env.RAZORPAY_KEY_SECRET = 'test_rzp_secret_123';
+process.env.RAZORPAY_WEBHOOK_SECRET = 'test_webhook_secret_123';
 
 const db = require('../src/db');
 const { seedDatabase } = require('../src/db/seed');
@@ -29,19 +30,28 @@ cloudinaryService.uploadBufferToCloudinary = async (buffer) => {
 cloudinaryService.deleteFromCloudinary = async () => {};
 
 let rzpOrderCounter = 0;
+const providerOrders = new Map();
+const providerPayments = new Map();
 const validPngBuffer = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
   'base64'
 );
 razorpayService.createOrder = async ({ amountPaise, currency = 'INR', receipt }) => {
   rzpOrderCounter += 1;
-  return {
+  const order = {
     id: `order_test_${rzpOrderCounter}`,
     amount: amountPaise,
     currency,
     receipt,
   };
+  providerOrders.set(order.id, order);
+  return order;
 };
+razorpayService.fetchOrder = async (orderId) => providerOrders.get(orderId);
+razorpayService.fetchPayment = async (paymentId) => providerPayments.get(paymentId);
+razorpayService.fetchOrderPayments = async (orderId) => ({
+  items: Array.from(providerPayments.values()).filter((payment) => payment.order_id === orderId),
+});
 
 let app;
 
@@ -79,6 +89,25 @@ test('Auth: register hashes password, prevents privilege escalation, and login w
   assert.equal(dbRow.role, 'user');
   assert.notEqual(dbRow.password_hash, 'Password123');
   assert.ok(dbRow.password_hash.startsWith('$2'));
+
+  const updatedProfile = await request(app)
+    .patch('/api/auth/me')
+    .set('Authorization', `Bearer ${res.body.token}`)
+    .send({
+      name: 'Updated Buyer',
+      email: 'BUYER.NEW@example.com',
+      role: 'admin',
+    });
+  assert.equal(updatedProfile.status, 200);
+  assert.equal(updatedProfile.body.user.name, 'Updated Buyer');
+  assert.equal(updatedProfile.body.user.email, 'buyer.new@example.com');
+  assert.equal(updatedProfile.body.user.role, 'user');
+
+  const duplicateEmail = await request(app)
+    .patch('/api/auth/me')
+    .set('Authorization', `Bearer ${res.body.token}`)
+    .send({ name: 'Updated Buyer', email: 'admin@example.com' });
+  assert.equal(duplicateEmail.status, 409);
 
   const badLogin = await request(app).post('/api/auth/login').send({
     email: 'buyer.new@example.com',
@@ -226,10 +255,33 @@ test('Wishlist, Cart, Razorpay Signature Verification, Order History & Role Dash
   // Create Razorpay order
   const rzpCreate = await request(app)
     .post('/api/payments/create-order')
-    .set('Authorization', `Bearer ${userSession.token}`);
+    .set('Authorization', `Bearer ${userSession.token}`)
+    .set('Idempotency-Key', 'checkout-user-1')
+    .send({ shippingAddress: '123 Test Street, Bengaluru' });
   assert.equal(rzpCreate.status, 201);
-  const { razorpayOrderId, amount } = rzpCreate.data || rzpCreate.body;
+  const { razorpayOrderId, amount, checkoutId } = rzpCreate.body;
+  assert.ok(checkoutId);
   assert.equal(amount, Math.round(sales1Product.price * 2 * 100));
+  const savedCheckout = await db.queryOne(
+    'SELECT * FROM payment_checkouts WHERE id = $1',
+    [checkoutId]
+  );
+  assert.equal(Number(savedCheckout.user_id), Number(userSession.user.id));
+  assert.equal(Number(savedCheckout.amount_paise), amount);
+  assert.equal(savedCheckout.status, 'pending');
+
+  const retriedCreate = await request(app)
+    .post('/api/payments/create-order')
+    .set('Authorization', `Bearer ${userSession.token}`)
+    .set('Idempotency-Key', 'checkout-user-1')
+    .send({ shippingAddress: '123 Test Street, Bengaluru' });
+  assert.equal(retriedCreate.status, 201);
+  assert.equal(retriedCreate.body.razorpayOrderId, razorpayOrderId);
+  const checkoutCount = await db.queryOne(
+    'SELECT COUNT(*) AS count FROM payment_checkouts WHERE user_id = $1',
+    [userSession.user.id]
+  );
+  assert.equal(Number(checkoutCount.count), 1);
 
   // Tampered signature MUST fail and NOT create an order or clear cart
   const badVerify = await request(app)
@@ -239,16 +291,54 @@ test('Wishlist, Cart, Razorpay Signature Verification, Order History & Role Dash
       razorpay_order_id: razorpayOrderId,
       razorpay_payment_id: 'pay_test_fake_1',
       razorpay_signature: 'invalid_tampered_signature',
-      shippingAddress: '123 Test Street, Bengaluru',
     });
   assert.equal(badVerify.status, 400);
 
   // Valid HMAC-SHA256 signature creates order, decrements stock, clears cart
   const paymentId = 'pay_test_valid_1';
+  providerPayments.set(paymentId, {
+    id: paymentId,
+    order_id: razorpayOrderId,
+    amount: amount + 1,
+    currency: 'INR',
+    status: 'captured',
+  });
   const validSignature = crypto
     .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
     .update(`${razorpayOrderId}|${paymentId}`)
     .digest('hex');
+
+  providerPayments.set(paymentId, {
+    ...providerPayments.get(paymentId),
+    amount,
+    status: 'authorized',
+  });
+  const authorizedPayment = await request(app)
+    .post('/api/payments/verify')
+    .set('Authorization', `Bearer ${userSession.token}`)
+    .send({
+      razorpay_order_id: razorpayOrderId,
+      razorpay_payment_id: paymentId,
+      razorpay_signature: validSignature,
+    });
+  assert.equal(authorizedPayment.status, 202);
+  assert.equal(authorizedPayment.body.status, 'pending');
+
+  providerPayments.set(paymentId, {
+    ...providerPayments.get(paymentId),
+    amount: amount + 1,
+    status: 'captured',
+  });
+  const tamperedAmount = await request(app)
+    .post('/api/payments/verify')
+    .set('Authorization', `Bearer ${userSession.token}`)
+    .send({
+      razorpay_order_id: razorpayOrderId,
+      razorpay_payment_id: paymentId,
+      razorpay_signature: validSignature,
+    });
+  assert.equal(tamperedAmount.status, 400);
+  providerPayments.set(paymentId, { ...providerPayments.get(paymentId), amount });
 
   const goodVerify = await request(app)
     .post('/api/payments/verify')
@@ -257,11 +347,31 @@ test('Wishlist, Cart, Razorpay Signature Verification, Order History & Role Dash
       razorpay_order_id: razorpayOrderId,
       razorpay_payment_id: paymentId,
       razorpay_signature: validSignature,
-      shippingAddress: '123 Test Street, Bengaluru',
     });
   assert.equal(goodVerify.status, 201);
   assert.equal(goodVerify.body.order.payment_status, 'verified');
   assert.equal(goodVerify.body.order.status, 'paid');
+
+  const duplicateVerify = await request(app)
+    .post('/api/payments/verify')
+    .set('Authorization', `Bearer ${userSession.token}`)
+    .send({
+      razorpay_order_id: razorpayOrderId,
+      razorpay_payment_id: paymentId,
+      razorpay_signature: validSignature,
+    });
+  assert.equal(duplicateVerify.status, 200);
+  assert.equal(duplicateVerify.body.order.id, goodVerify.body.order.id);
+
+  const stolenCheckout = await request(app)
+    .post('/api/payments/verify')
+    .set('Authorization', `Bearer ${sales1Session.token}`)
+    .send({
+      razorpay_order_id: razorpayOrderId,
+      razorpay_payment_id: paymentId,
+      razorpay_signature: validSignature,
+    });
+  assert.equal(stolenCheckout.status, 404);
 
   // Cart is now empty
   const cartAfter = await request(app)
@@ -291,10 +401,95 @@ test('Wishlist, Cart, Razorpay Signature Verification, Order History & Role Dash
   assert.equal(statsRes.body.stats.totalOrders, 1);
   assert.ok(statsRes.body.stats.totalSales > 0);
 
+  const processingUpdate = await request(app)
+    .patch(`/api/admin/orders/${goodVerify.body.order.id}/status`)
+    .set('Authorization', `Bearer ${adminSession.token}`)
+    .send({ status: 'processing' });
+  assert.equal(processingUpdate.status, 200);
+
   const statusUpdate = await request(app)
     .patch(`/api/admin/orders/${goodVerify.body.order.id}/status`)
     .set('Authorization', `Bearer ${adminSession.token}`)
     .send({ status: 'shipped' });
   assert.equal(statusUpdate.status, 200);
   assert.equal(statusUpdate.body.order.status, 'shipped');
+
+  await request(app)
+    .post('/api/cart')
+    .set('Authorization', `Bearer ${userSession.token}`)
+    .send({ productId: sales1Product.id, quantity: 1 })
+    .expect(201);
+  const webhookCheckout = await request(app)
+    .post('/api/payments/create-order')
+    .set('Authorization', `Bearer ${userSession.token}`)
+    .set('Idempotency-Key', 'checkout-user-webhook')
+    .send({ shippingAddress: '123 Test Street, Bengaluru' })
+    .expect(201);
+  const webhookOrderId = webhookCheckout.body.razorpayOrderId;
+  const webhookPaymentId = 'pay_test_webhook_1';
+  providerPayments.set(webhookPaymentId, {
+    id: webhookPaymentId,
+    order_id: webhookOrderId,
+    amount: webhookCheckout.body.amount,
+    currency: 'INR',
+    status: 'captured',
+  });
+  const webhookBody = JSON.stringify({
+    event: 'payment.captured',
+    payload: { payment: { entity: providerPayments.get(webhookPaymentId) } },
+  });
+  const webhookSignature = crypto
+    .createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET)
+    .update(webhookBody)
+    .digest('hex');
+  await db.query('UPDATE products SET stock = 0 WHERE id = $1', [sales1Product.id]);
+  const invalidWebhook = await request(app)
+    .post('/api/payments/webhook')
+    .set('Content-Type', 'application/json')
+    .set('x-razorpay-event-id', 'evt_test_invalid_signature')
+    .set('x-razorpay-signature', 'invalid')
+    .send(webhookBody);
+  assert.equal(invalidWebhook.status, 400);
+
+  const webhookFirst = await request(app)
+    .post('/api/payments/webhook')
+    .set('Content-Type', 'application/json')
+    .set('x-razorpay-event-id', 'evt_test_capture_1')
+    .set('x-razorpay-signature', webhookSignature)
+    .send(webhookBody);
+  assert.equal(webhookFirst.status, 200);
+  assert.equal(webhookFirst.body.duplicate, false);
+  const inventoryConflictOrder = await db.queryOne(
+    `SELECT o.id, o.status, c.inventory_reconciliation_required
+     FROM payment_checkouts c JOIN orders o ON o.id = c.order_id WHERE c.id = $1`,
+    [webhookCheckout.body.checkoutId]
+  );
+  assert.equal(inventoryConflictOrder.status, 'pending');
+  assert.equal(Number(inventoryConflictOrder.inventory_reconciliation_required), 1);
+
+  const failedReconcile = await request(app)
+    .post(`/api/payments/reconcile/${webhookCheckout.body.checkoutId}`)
+    .set('Authorization', `Bearer ${adminSession.token}`);
+  assert.equal(failedReconcile.status, 409);
+
+  await db.query('UPDATE products SET stock = 2 WHERE id = $1', [sales1Product.id]);
+  const reconciled = await request(app)
+    .post(`/api/payments/reconcile/${webhookCheckout.body.checkoutId}`)
+    .set('Authorization', `Bearer ${adminSession.token}`);
+  assert.equal(reconciled.status, 200);
+  assert.equal(reconciled.body.order.status, 'paid');
+
+  const webhookDuplicate = await request(app)
+    .post('/api/payments/webhook')
+    .set('Content-Type', 'application/json')
+    .set('x-razorpay-event-id', 'evt_test_capture_1')
+    .set('x-razorpay-signature', webhookSignature)
+    .send(webhookBody);
+  assert.equal(webhookDuplicate.status, 200);
+  assert.equal(webhookDuplicate.body.duplicate, true);
+
+  const userOrdersAfterWebhook = await request(app)
+    .get('/api/orders/my')
+    .set('Authorization', `Bearer ${userSession.token}`);
+  assert.equal(userOrdersAfterWebhook.body.orders.length, 2);
 });

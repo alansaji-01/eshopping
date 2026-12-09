@@ -47,6 +47,9 @@ function uploadBufferToCloudinary(buffer, folder = 'ecommerce-products') {
         if (error) {
           return reject(new AppError(`Cloudinary upload failed: ${error.message}`, 502));
         }
+        if (!result?.secure_url || !result.public_id) {
+          return reject(new AppError('Cloudinary returned an incomplete upload result.', 502));
+        }
         return resolve({
           url: result.secure_url,
           publicId: result.public_id,
@@ -64,9 +67,12 @@ async function deleteFromCloudinary(publicId) {
   }
   ensureConfigured();
   try {
-    await cloudinary.uploader.destroy(publicId);
-  } catch {
-    // Best-effort cleanup; do not block product deletion if Cloudinary cleanup fails.
+    const result = await cloudinary.uploader.destroy(publicId);
+    if (!['ok', 'not found'].includes(result?.result)) {
+      console.error('[Cloudinary] Asset deletion was not confirmed.');
+    }
+  } catch (error) {
+    console.error('[Cloudinary] Failed to delete asset:', error.message);
   }
 }
 

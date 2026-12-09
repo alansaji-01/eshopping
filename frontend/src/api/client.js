@@ -23,6 +23,7 @@ api.interceptors.response.use(
       if (!url.includes('/auth/login') && !url.includes('/auth/register')) {
         localStorage.removeItem('auramart_token');
         localStorage.removeItem('auramart_user');
+        window.dispatchEvent(new Event('auramart:unauthorized'));
       }
     }
     return Promise.reject(error);

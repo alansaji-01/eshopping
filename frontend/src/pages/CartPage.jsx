@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ShoppingCart, Trash2, ShieldCheck, CreditCard } from 'lucide-react';
 import api, { formatINR, getErrorMessage } from '../api/client';
@@ -7,13 +7,12 @@ import { useStore } from '../context/StoreContext';
 
 export default function CartPage({ onToast }) {
   const { user } = useAuth();
-  const { cart, updateCartQuantity, removeFromCart, clearCartState } = useStore();
+  const { cart, storeError, updateCartQuantity, removeFromCart, clearCartState } = useStore();
   const navigate = useNavigate();
 
-  const [shippingAddress, setShippingAddress] = useState(
-    '221B MG Road, Indiranagar, Bengaluru, Karnataka 560038'
-  );
+  const [shippingAddress, setShippingAddress] = useState('');
   const [checkingOut, setCheckingOut] = useState(false);
+  const checkoutKey = useRef(null);
 
   const handleQuantity = async (productId, nextQty) => {
     try {
@@ -43,14 +42,25 @@ export default function CartPage({ onToast }) {
       onToast?.('Razorpay Checkout SDK failed to load. Please refresh the page.', 'error');
       return;
     }
+    if (!window.crypto?.randomUUID) {
+      onToast?.('Secure checkout is unavailable in this browser. Please use a modern browser.', 'error');
+      return;
+    }
 
     setCheckingOut(true);
     try {
-      const orderRes = await api.post('/payments/create-order');
+      if (!checkoutKey.current) {
+        checkoutKey.current = window.crypto.randomUUID();
+      }
+      const orderRes = await api.post(
+        '/payments/create-order',
+        { shippingAddress: shippingAddress.trim() },
+        { headers: { 'Idempotency-Key': checkoutKey.current } }
+      );
       const { razorpayOrderId, amount, currency, keyId } = orderRes.data;
 
       const options = {
-        key: keyId || import.meta.env.VITE_RAZORPAY_KEY_ID,
+        key: keyId,
         amount,
         currency,
         name: 'AuraMart',
@@ -65,14 +75,45 @@ export default function CartPage({ onToast }) {
         },
         handler: async (response) => {
           try {
-            await api.post('/payments/verify', {
+            const verification = await api.post('/payments/verify', {
               razorpay_order_id: response.razorpay_order_id,
               razorpay_payment_id: response.razorpay_payment_id,
               razorpay_signature: response.razorpay_signature,
-              shippingAddress: shippingAddress.trim(),
             });
+
+            let paymentStatus = verification.data.status;
+            let inventoryReconciliationRequired =
+              verification.data.inventoryReconciliationRequired;
+            for (let attempt = 0; paymentStatus === 'pending' && attempt < 15; attempt += 1) {
+              await new Promise((resolve) => setTimeout(resolve, 2000));
+              const statusRes = await api.get(
+                `/payments/status/${encodeURIComponent(razorpayOrderId)}`
+              );
+              paymentStatus = statusRes.data.status;
+              inventoryReconciliationRequired =
+                statusRes.data.inventoryReconciliationRequired;
+            }
+
+            if (paymentStatus !== 'paid') {
+              if (paymentStatus === 'failed') {
+                checkoutKey.current = null;
+                throw new Error('Payment failed. Your cart has been kept for another attempt.');
+              }
+              onToast?.(
+                'Payment is still being confirmed by Razorpay. Your cart is safe; check Orders shortly.',
+                'error'
+              );
+              return;
+            }
+
             clearCartState();
-            onToast?.('Payment verified! Your order has been placed.', 'success');
+            checkoutKey.current = null;
+            onToast?.(
+              inventoryReconciliationRequired
+                ? 'Payment confirmed. Your order needs inventory review; support will follow up.'
+                : 'Payment confirmed by Razorpay. Your order has been placed.',
+              inventoryReconciliationRequired ? 'error' : 'success'
+            );
             navigate('/orders');
           } catch (verifyErr) {
             onToast?.(
@@ -92,6 +133,7 @@ export default function CartPage({ onToast }) {
 
       const rzp = new window.Razorpay(options);
       rzp.on('payment.failed', (failureRes) => {
+        checkoutKey.current = null;
         onToast?.(
           failureRes?.error?.description || 'Payment failed in Razorpay checkout.',
           'error'
@@ -118,6 +160,12 @@ export default function CartPage({ onToast }) {
           Continue Shopping
         </Link>
       </div>
+
+      {storeError && (
+        <div role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+          {storeError}
+        </div>
+      )}
 
       {cart.items.length === 0 ? (
         <div className="mt-8 rounded-3xl border border-slate-200 bg-white p-12 text-center">
@@ -229,6 +277,7 @@ export default function CartPage({ onToast }) {
                 rows={3}
                 required
                 minLength={5}
+                maxLength={1000}
                 value={shippingAddress}
                 onChange={(e) => setShippingAddress(e.target.value)}
                 placeholder="Enter full delivery address..."
@@ -247,7 +296,7 @@ export default function CartPage({ onToast }) {
 
             <div className="mt-3 flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-              <span>HMAC-SHA256 verified on backend before order creation</span>
+              <span>Razorpay payment status and amount are verified by the backend</span>
             </div>
           </form>
         </div>

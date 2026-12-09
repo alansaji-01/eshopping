@@ -15,6 +15,7 @@ import CartPage from './pages/CartPage';
 import OrdersPage from './pages/OrdersPage';
 import SalesDashboardPage from './pages/SalesDashboardPage';
 import AdminDashboardPage from './pages/AdminDashboardPage';
+import ProfilePage from './pages/ProfilePage';
 
 function AppShell() {
   const [toast, setToast] = useState(null);
@@ -95,6 +96,14 @@ function AppShell() {
             element={
               <ProtectedRoute>
                 <OrdersPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/profile"
+            element={
+              <ProtectedRoute>
+                <ProfilePage onToast={showToast} />
               </ProtectedRoute>
             }
           />

@@ -130,6 +130,7 @@ export default function ProductFormModal({ isOpen, onClose, initialProduct = nul
               type="text"
               required
               minLength={2}
+              maxLength={200}
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g., Studio ANC Wireless Headphones"
@@ -146,6 +147,7 @@ export default function ProductFormModal({ isOpen, onClose, initialProduct = nul
                 type="number"
                 required
                 min="0"
+                max="99999999.99"
                 step="0.01"
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
@@ -162,6 +164,7 @@ export default function ProductFormModal({ isOpen, onClose, initialProduct = nul
                 type="number"
                 required
                 min="0"
+                max="2147483647"
                 step="1"
                 value={stock}
                 onChange={(e) => setStock(e.target.value)}
@@ -194,6 +197,7 @@ export default function ProductFormModal({ isOpen, onClose, initialProduct = nul
             <textarea
               required
               minLength={5}
+              maxLength={5000}
               rows={3}
               value={description}
               onChange={(e) => setDescription(e.target.value)}

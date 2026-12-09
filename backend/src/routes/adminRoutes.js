@@ -5,7 +5,11 @@ const { authenticate, authorize } = require('../middleware/auth');
 const router = express.Router();
 
 const VALID_ROLES = ['admin', 'sales', 'user'];
-const VALID_ORDER_STATUSES = ['pending', 'paid', 'processing', 'shipped', 'delivered', 'cancelled'];
+const ORDER_STATUS_TRANSITIONS = {
+  paid: ['processing'],
+  processing: ['shipped'],
+  shipped: ['delivered'],
+};
 
 router.use(authenticate, authorize('admin'));
 
@@ -127,22 +131,31 @@ router.patch('/orders/:id/status', async (req, res, next) => {
     if (!Number.isInteger(orderId) || orderId <= 0) {
       return res.status(400).json({ error: 'Invalid order ID.' });
     }
-    if (!VALID_ORDER_STATUSES.includes(status)) {
-      return res.status(400).json({
-        error: `Invalid order status. Must be one of: ${VALID_ORDER_STATUSES.join(', ')}.`,
+    const current = await db.queryOne(
+      'SELECT status, payment_status FROM orders WHERE id = $1',
+      [orderId]
+    );
+    if (!current) {
+      return res.status(404).json({ error: 'Order not found.' });
+    }
+    if (
+      current.payment_status !== 'verified' ||
+      !(ORDER_STATUS_TRANSITIONS[current.status] || []).includes(status)
+    ) {
+      return res.status(409).json({
+        error: `Order cannot transition from "${current.status}" to "${status}".`,
       });
     }
 
     const updated = await db.queryOne(
       `UPDATE orders
        SET status = $1, updated_at = CURRENT_TIMESTAMP
-       WHERE id = $2
+       WHERE id = $2 AND status = $3 AND payment_status = 'verified'
        RETURNING id, user_id, total_amount, status, payment_status, razorpay_order_id, created_at`,
-      [status, orderId]
+      [status, orderId, current.status]
     );
-
     if (!updated) {
-      return res.status(404).json({ error: 'Order not found.' });
+      return res.status(409).json({ error: 'Order status changed concurrently. Refresh and retry.' });
     }
 
     return res.json({

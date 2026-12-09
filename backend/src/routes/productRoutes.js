@@ -28,30 +28,35 @@ function validateProductFields({ name, description, price, stock, category }, is
   const errors = [];
 
   if (!isPartial || name !== undefined) {
-    if (!name || typeof name !== 'string' || name.trim().length < 2) {
-      errors.push('Product name must be at least 2 characters.');
+    if (!name || typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 200) {
+      errors.push('Product name must be between 2 and 200 characters.');
     }
   }
   if (!isPartial || description !== undefined) {
-    if (!description || typeof description !== 'string' || description.trim().length < 5) {
-      errors.push('Description must be at least 5 characters.');
+    if (
+      !description ||
+      typeof description !== 'string' ||
+      description.trim().length < 5 ||
+      description.trim().length > 5000
+    ) {
+      errors.push('Description must be between 5 and 5000 characters.');
     }
   }
   if (!isPartial || price !== undefined) {
     const numPrice = price === '' || price === null ? NaN : Number(price);
-    if (!Number.isFinite(numPrice) || numPrice < 0) {
-      errors.push('Price must be a non-negative number.');
+    if (!Number.isFinite(numPrice) || numPrice < 0 || numPrice > 99999999.99) {
+      errors.push('Price must be between 0 and 99999999.99.');
     }
   }
   if (!isPartial || stock !== undefined) {
     const numStock = stock === '' || stock === null ? NaN : Number(stock);
-    if (!Number.isInteger(numStock) || numStock < 0) {
-      errors.push('Stock must be a non-negative integer.');
+    if (!Number.isInteger(numStock) || numStock < 0 || numStock > 2147483647) {
+      errors.push('Stock must be a non-negative 32-bit integer.');
     }
   }
   if (!isPartial || category !== undefined) {
-    if (!category || typeof category !== 'string' || category.trim().length < 2) {
-      errors.push('Category is required.');
+    if (!category || typeof category !== 'string' || category.trim().length < 2 || category.trim().length > 100) {
+      errors.push('Category must be between 2 and 100 characters.');
     }
   }
 
@@ -101,6 +106,13 @@ router.get('/', async (req, res, next) => {
       limit = '24',
     } = req.query;
 
+    if (typeof search !== 'string' || search.length > 100) {
+      return res.status(400).json({ error: 'Search must be 100 characters or fewer.' });
+    }
+    if (typeof category !== 'string' || category.length > 100) {
+      return res.status(400).json({ error: 'Category must be 100 characters or fewer.' });
+    }
+
     const conditions = [];
     const params = [];
 
@@ -117,26 +129,34 @@ router.get('/', async (req, res, next) => {
 
     if (minPrice !== undefined && minPrice !== '') {
       const parsedMin = Number(minPrice);
-      if (!Number.isNaN(parsedMin)) {
-        params.push(parsedMin);
-        conditions.push(`p.price >= $${params.length}`);
+      if (!Number.isFinite(parsedMin) || parsedMin < 0) {
+        return res.status(400).json({ error: 'minPrice must be a non-negative number.' });
       }
+      params.push(parsedMin);
+      conditions.push(`p.price >= $${params.length}`);
     }
 
     if (maxPrice !== undefined && maxPrice !== '') {
       const parsedMax = Number(maxPrice);
-      if (!Number.isNaN(parsedMax)) {
-        params.push(parsedMax);
-        conditions.push(`p.price <= $${params.length}`);
+      if (!Number.isFinite(parsedMax) || parsedMax < 0) {
+        return res.status(400).json({ error: 'maxPrice must be a non-negative number.' });
+      }
+      params.push(parsedMax);
+      conditions.push(`p.price <= $${params.length}`);
+    }
+    if (minPrice !== undefined && minPrice !== '' && maxPrice !== undefined && maxPrice !== '') {
+      if (Number(minPrice) > Number(maxPrice)) {
+        return res.status(400).json({ error: 'minPrice cannot be greater than maxPrice.' });
       }
     }
 
     if (sellerId !== undefined && sellerId !== '') {
       const parsedSeller = Number(sellerId);
-      if (Number.isInteger(parsedSeller) && parsedSeller > 0) {
-        params.push(parsedSeller);
-        conditions.push(`p.seller_id = $${params.length}`);
+      if (!Number.isInteger(parsedSeller) || parsedSeller <= 0) {
+        return res.status(400).json({ error: 'sellerId must be a positive integer.' });
       }
+      params.push(parsedSeller);
+      conditions.push(`p.seller_id = $${params.length}`);
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -149,8 +169,14 @@ router.get('/', async (req, res, next) => {
     };
     const orderBy = sortMap[sort] || sortMap.newest;
 
-    const pageNum = Math.max(1, parseInt(page, 10) || 1);
-    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 24));
+    const pageNum = Number(page);
+    const limitNum = Number(limit);
+    if (!Number.isInteger(pageNum) || pageNum < 1 || pageNum > 1000000) {
+      return res.status(400).json({ error: 'page must be an integer between 1 and 1000000.' });
+    }
+    if (!Number.isInteger(limitNum) || limitNum < 1 || limitNum > 100) {
+      return res.status(400).json({ error: 'limit must be an integer between 1 and 100.' });
+    }
     const offset = (pageNum - 1) * limitNum;
 
     const countRow = await db.queryOne(
@@ -216,6 +242,8 @@ router.post(
   authorize('admin', 'sales'),
   uploadImage.single('image'),
   async (req, res, next) => {
+    let uploadedImage;
+    let productSaved = false;
     try {
       const { name, description, price, stock = 0, category } = req.body || {};
       const errors = validateProductFields({ name, description, price, stock, category }, false);
@@ -231,7 +259,7 @@ router.post(
         return res.status(400).json({ error: 'Uploaded file is not a supported image.' });
       }
 
-      const uploaded = await cloudinaryService.uploadBufferToCloudinary(req.file.buffer);
+      uploadedImage = await cloudinaryService.uploadBufferToCloudinary(req.file.buffer);
 
       const created = await db.queryOne(
         `INSERT INTO products (name, description, price, stock, category, image_url, image_public_id, seller_id)
@@ -243,11 +271,12 @@ router.post(
           Number(price),
           Number(stock),
           category.trim(),
-          uploaded.url,
-          uploaded.publicId,
+          uploadedImage.url,
+          uploadedImage.publicId,
           req.user.id,
         ]
       );
+      productSaved = true;
 
       const withSeller = await db.queryOne(
         `SELECT p.*, u.name AS seller_name
@@ -258,6 +287,9 @@ router.post(
 
       return res.status(201).json({ product: formatProduct(withSeller) });
     } catch (error) {
+      if (uploadedImage && !productSaved) {
+        await cloudinaryService.deleteFromCloudinary(uploadedImage.publicId);
+      }
       return next(error);
     }
   }
@@ -270,6 +302,8 @@ router.put(
   authorize('admin', 'sales'),
   uploadImage.single('image'),
   async (req, res, next) => {
+    let uploadedImage;
+    let imageSaved = false;
     try {
       const productId = Number(req.params.id);
       if (!Number.isInteger(productId) || productId <= 0) {
@@ -298,12 +332,9 @@ router.put(
         if (!isSupportedImageBuffer(req.file.buffer)) {
           return res.status(400).json({ error: 'Uploaded file is not a supported image.' });
         }
-        const uploaded = await cloudinaryService.uploadBufferToCloudinary(req.file.buffer);
-        nextImageUrl = uploaded.url;
-        nextPublicId = uploaded.publicId;
-        if (existing.image_public_id) {
-          await cloudinaryService.deleteFromCloudinary(existing.image_public_id);
-        }
+        uploadedImage = await cloudinaryService.uploadBufferToCloudinary(req.file.buffer);
+        nextImageUrl = uploadedImage.url;
+        nextPublicId = uploadedImage.publicId;
       }
 
       const updated = await db.queryOne(
@@ -329,6 +360,11 @@ router.put(
           productId,
         ]
       );
+      imageSaved = Boolean(uploadedImage);
+
+      if (uploadedImage && existing.image_public_id) {
+        await cloudinaryService.deleteFromCloudinary(existing.image_public_id);
+      }
 
       const withSeller = await db.queryOne(
         `SELECT p.*, u.name AS seller_name
@@ -339,6 +375,9 @@ router.put(
 
       return res.json({ product: formatProduct(withSeller) });
     } catch (error) {
+      if (uploadedImage && !imageSaved) {
+        await cloudinaryService.deleteFromCloudinary(uploadedImage.publicId);
+      }
       return next(error);
     }
   }

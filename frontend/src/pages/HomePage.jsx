@@ -6,6 +6,8 @@ import ProductCard from '../components/ProductCard';
 export default function HomePage({ refreshSignal, onToast }) {
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [categoryError, setCategoryError] = useState('');
+  const [categoryRetry, setCategoryRetry] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -29,9 +31,12 @@ export default function HomePage({ refreshSignal, onToast }) {
   useEffect(() => {
     api
       .get('/products/categories')
-      .then((res) => setCategories(res.data.categories || []))
-      .catch(() => {});
-  }, [refreshSignal]);
+      .then((res) => {
+        setCategories(res.data.categories || []);
+        setCategoryError('');
+      })
+      .catch((err) => setCategoryError(getErrorMessage(err, 'Could not load product categories')));
+  }, [refreshSignal, categoryRetry]);
 
   const fetchProducts = useCallback(async () => {
     setLoading(true);
@@ -158,6 +163,18 @@ export default function HomePage({ refreshSignal, onToast }) {
 
         {/* Category Pills */}
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+          {categoryError && (
+            <div className="flex w-full items-center justify-between gap-3 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">
+              <span>{categoryError}</span>
+              <button
+                type="button"
+                onClick={() => setCategoryRetry((retry) => retry + 1)}
+                className="shrink-0 font-semibold underline"
+              >
+                Retry
+              </button>
+            </div>
+          )}
           {['All', ...categories].map((cat) => (
             <button
               key={cat}

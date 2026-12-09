@@ -10,7 +10,11 @@ import {
 } from 'lucide-react';
 import api, { formatINR, getErrorMessage } from '../api/client';
 
-const ORDER_STATUSES = ['pending', 'paid', 'processing', 'shipped', 'delivered', 'cancelled'];
+const ORDER_STATUS_TRANSITIONS = {
+  paid: ['processing'],
+  processing: ['shipped'],
+  shipped: ['delivered'],
+};
 const ROLES = ['user', 'sales', 'admin'];
 
 export default function AdminDashboardPage({
@@ -195,17 +199,24 @@ export default function AdminDashboardPage({
                     <span className="text-sm font-extrabold text-slate-900">
                       {formatINR(order.total_amount)}
                     </span>
-                    <select
-                      value={order.status}
-                      onChange={(e) => handleOrderStatusChange(order.id, e.target.value)}
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold capitalize text-slate-700 focus:border-indigo-500 focus:outline-none"
-                    >
-                      {ORDER_STATUSES.map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
+                    {(ORDER_STATUS_TRANSITIONS[order.status] || []).length > 0 ? (
+                      <select
+                        value={order.status}
+                        onChange={(e) => handleOrderStatusChange(order.id, e.target.value)}
+                        className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold capitalize text-slate-700 focus:border-indigo-500 focus:outline-none"
+                      >
+                        <option value={order.status}>{order.status}</option>
+                        {ORDER_STATUS_TRANSITIONS[order.status].map((nextStatus) => (
+                          <option key={nextStatus} value={nextStatus}>
+                            {nextStatus}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-semibold capitalize text-slate-600">
+                        {order.status}
+                      </span>
+                    )}
                   </div>
                 </div>
 

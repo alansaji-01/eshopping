@@ -1,119 +1,100 @@
-# Production Readiness Report
+# AuraMart Production Remediation Report
 
-## 1. Stack and platform
-| Area | Detected |
-|---|---|
-| Frontend | React 19, Vite 6, React Router 7, Tailwind CSS 4 |
-| Backend | Node.js >=22, Express 4, bcryptjs, JWT |
-| Database | SQLite for local/test; PostgreSQL via pg for production |
-| Hosting | Render web service and PostgreSQL, Vercel SPA |
-| Integrations | Cloudinary, Razorpay Test Mode |
+## Final status: NOT READY
 
-## 2. Files removed
-| File | Reason |
-|---|---|
-| None | No confirmed dead files or unsafe deletions |
+The local application passes its backend integration tests, frontend production build, dependency audits, production configuration guard, and local secret-pattern scan. It is **not ready for production** because no live Render/Vercel deployment, PostgreSQL integration, real Razorpay Test Mode checkout/webhook, or Cloudinary upload has been verified.
+
+## 1. Issues discovered
+
+- Payment completion was not sufficiently anchored to a persisted server-side checkout and a provider-confirmed captured payment.
+- The frontend could present success/clear cart based on the browser checkout callback before server confirmation.
+- There was no signed webhook recovery and durable event deduplication for payment processing.
+- Inventory changes between checkout and capture could make paid orders unsafe to fulfill.
+- Production configuration and database TLS needed stronger fail-closed checks.
+- Several request fields needed explicit length/range validation.
+- Order status changes were not constrained to a valid fulfillment sequence.
+- Store/category API failures could be silently hidden; transient auth API errors could discard a valid cached session.
+- Image upload type checks and failure cleanup needed tightening.
+- README merge markers and old implementation/readiness claims needed removal.
+
+## 2. Issues fixed
+
+- Added persisted checkout and line-item snapshots, idempotency keys, provider order/payment retrieval, exact ID/amount/currency checks, captured-status requirement, timing-safe HMAC verification, and unique payment/order constraints.
+- Added raw-body Razorpay webhook signature checks, event-ID deduplication, capture/failure handling and idempotent order processing.
+- Added transactional order creation, guarded stock decrement and admin inventory reconciliation for captured payments that cannot be fulfilled immediately.
+- Kept cart contents until server-confirmed payment, reused checkout idempotency keys for retryable requests, and surfaced failed/pending states.
+- Enforced production PostgreSQL, secure JWT, exact HTTPS CORS origins, required integrations, Razorpay Test Mode and webhook configuration; PostgreSQL TLS validates server certificates.
+- Added route/input rate limits, bounded request validation and safer authenticated profile updates.
+- Added stricter product validation and in-memory image MIME/signature/size checks; defer deletion of replaced Cloudinary assets until database updates succeed.
+- Restricted admin order fulfillment transitions and exposed cart/wishlist/category loading errors.
+- Rewrote README and synchronized the audit/architecture/implementation documentation with the present implementation and actual validation evidence.
 
 ## 3. Files modified
-| File | Change |
-|---|---|
-| backend/src/app.js | Trusted proxy, exact production CORS, API rate limiting |
-| backend/src/config/env.js | Production PostgreSQL/JWT startup validation |
-| backend/src/db/seed.js | Disabled demo seeding in production |
-| backend/src/middleware/upload.js | Added image magic-byte validation |
-| backend/src/middleware/rateLimit.js | Added in-memory rate limiting |
-| backend/src/routes/authRoutes.js | Login/register limits and input bounds |
-| backend/src/routes/paymentRoutes.js | Added checkout rate limiting |
-| backend/src/routes/productRoutes.js | Added finite price validation and upload verification |
-| backend/tests/api.test.js | Added valid and invalid image upload coverage |
-| frontend/index.html | Added SEO/Open Graph metadata |
-| frontend/src/api/client.js | Added 15-second Axios timeout |
-| frontend/src/components/ProductFormModal.jsx | Revoked preview object URLs |
-| frontend/src/pages/LoginPage.jsx | Hid demo quick-fill in production |
-| AI_MAP.md | Added project structure and configuration map |
-| AUDIT.md | Recorded findings and statuses |
 
-## 4. Security issues found and fixed
-| Issue | Result |
-|---|---|
-| Insecure production JWT fallback | Fixed with startup rejection below 32 characters |
-| Demo accounts/products in production | Fixed by disabling demo seeding |
-| Over-broad CORS behavior | Fixed with exact production allowlist |
-| Spoofed image MIME uploads | Fixed with binary signature validation |
-| Missing request throttling | Fixed with route/API limits |
-| Exposed demo credentials in production UI | Fixed |
-| API requests could hang indefinitely | Fixed with 15-second timeout |
+**Configuration and documentation:** `.env.example`, `backend/.env.example`, `frontend/.env.example`, `render.yaml`, `README.md`, `AUDIT.md`, `REPORT.md`, `AI_MAP.md`, `IMPLEMENTATION_REPORT.md`.
 
-## 5. DB optimizations
-| Area | Change |
-|---|---|
-| N+1 | No confirmed N+1 query in inspected CRUD/order flows |
-| Indexes | Existing schema indexes cover category, sellers, carts, wishlist, orders and order items |
-| Transactions | Payment verification already uses stock/order/cart transaction |
-| Schema | No schema or migration changes |
+**Backend:** `backend/src/app.js`, `backend/src/config/env.js`, `backend/src/db/index.js`, `backend/src/db/schema.sql`, `backend/src/middleware/rateLimit.js`, `backend/src/routes/adminRoutes.js`, `backend/src/routes/authRoutes.js`, `backend/src/routes/paymentRoutes.js`, `backend/src/routes/productRoutes.js`, `backend/src/server.js`, `backend/src/services/cloudinaryService.js`, `backend/src/services/razorpayService.js`, new `backend/src/services/paymentProcessing.js`, and `backend/tests/api.test.js`.
 
-## 6. Caching and frontend performance
-| Area | Change |
-|---|---|
-| API caching | No shared caching added for user-specific data |
-| Images | Product cards use lazy loading; existing preview sizing preserved |
-| Bundle | No dependency or architecture changes |
-| Requests | Debounced storefront search and Axios timeout remain in place |
+**Frontend:** `frontend/src/App.jsx`, `frontend/src/api/client.js`, `frontend/src/components/Navbar.jsx`, `frontend/src/components/ProductFormModal.jsx`, `frontend/src/context/AuthContext.jsx`, `frontend/src/context/StoreContext.jsx`, `frontend/src/pages/AdminDashboardPage.jsx`, `frontend/src/pages/CartPage.jsx`, `frontend/src/pages/HomePage.jsx`, `frontend/src/pages/RegisterPage.jsx`, `frontend/src/pages/WishlistPage.jsx`, and new `frontend/src/pages/ProfilePage.jsx`.
 
-## 7. Optimistic UI changes
-| Area | Result |
-|---|---|
-| Optimistic actions | No optimistic UI added; existing server-confirmed updates preserved |
+## 4. Security improvements
 
-## 8. Dependencies
-| Action | Result |
-|---|---|
-| Added | None |
-| Removed | None |
-| Major upgrades | None |
-| Audit kept | Existing dependencies retained; backend 0 vulnerabilities; frontend 0 vulnerabilities |
+- Enforced backend role checks and seller ownership; public registration cannot assign privileged roles.
+- Added bounded auth/profile/product inputs, password length limits compatible with bcrypt, login/registration/payment/API throttling and explicit CORS rejection.
+- Production refuses weak/missing JWT secrets, non-PostgreSQL databases, insecure frontend origins, missing provider credentials, or non-Test-Mode Razorpay keys.
+- PostgreSQL TLS verification is enabled; file uploads remain memory-only and validate allowed MIME, size and image signatures.
+- Protected customer checkout/order ownership and returned only authenticated users' own cart, wishlist, profile and order data.
+- The read-only security review reported no exploitable vulnerabilities in the reviewed changes. This is not a substitute for independent penetration testing of deployed services.
 
-## 9. Commands run and actual results
-| Command | Result |
-|---|---|
-| backend: npm test | Pass: 4 tests, 0 failures |
-| frontend: npm run build | Pass |
-| backend: npm audit --omit=dev | 0 vulnerabilities |
-| frontend: npm audit --omit=dev | 0 vulnerabilities |
-| production env check | Failed as expected with missing DATABASE_URL |
-| backend lint/type check | Scripts are not configured |
-| frontend lint/type check | Scripts are not configured |
-| browser 375px/1440px | Not run; browser automation tool is unavailable |
+## 5. Payment-flow improvements
 
-## 10. Production build result
-| Result | Evidence |
-|---|---|
-| Passed | Vite transformed 1670 modules and emitted dist successfully |
+- Amounts/prices are calculated and snapshotted from server-side cart/product records; frontend totals are not trusted.
+- Checkout creation requires a user-scoped idempotency key and stores shipping address, amount, currency and item snapshots.
+- Payment verification checks the Razorpay HMAC and fetches provider order/payment state before creating an order.
+- Webhook raw-body signatures and event IDs are validated; duplicate callbacks/payments cannot create duplicate orders.
+- Order, stock decrement, checkout state and cart cleanup use database transactions. A captured payment with unavailable stock is recorded for admin reconciliation without unsafe inventory changes.
+- **Not implemented:** automatic refund/compensation flow. Provider reconciliation and any refund for an unfulfillable captured payment require an authorized operator.
 
-## 11. Remaining issues
-| Priority | Issue |
-|---|---|
-| P2 | Category loading failure is silently handled without a visible error state |
-| P2 | Document titles do not change by route |
-| P2 | Razorpay provider retry policy is not configurable |
-| P3 | Live-domain favicon, robots.txt and sitemap.xml require final public URLs |
+## 6. Database improvements
 
-## 12. Missing env vars or external services
-| Item | Status |
-|---|---|
-| DATABASE_URL | Required in production; missing local credential is documented |
-| JWT_SECRET | Required in production; must be at least 32 characters |
-| CLIENT_URL | Required as production frontend origin allowlist |
-| CLOUDINARY_* | Required for product image uploads |
-| RAZORPAY_* | Required for Razorpay checkout |
-| VITE_API_URL | Required for deployed frontend API routing |
-| VITE_RAZORPAY_KEY_ID | Required for Razorpay checkout UI |
+- Added persistent checkout/item and webhook-deduplication tables, unique constraints and targeted indexes.
+- Added transaction-safe, conditional stock updates and unique payment IDs to prevent overselling and duplicate orders.
+- Kept PostgreSQL and SQLite schema/executor behavior aligned for the tested flows.
+- **Verification gap:** tests exercise SQLite only. PostgreSQL schema initialization, isolation/concurrency behavior and Render SSL have not been tested against a live/staging database. There is no separate migration runner; review existing database compatibility before applying to a pre-existing deployment.
 
-## 13. Deployment steps
-| Platform | Steps |
-|---|---|
-| Render backend | Create PostgreSQL; set DATABASE_URL, NODE_ENV=production, CLIENT_URL, JWT_SECRET, Cloudinary vars and Razorpay vars; build npm install; start npm start |
-| Vercel frontend | Set root directory frontend; set VITE_API_URL to Render API base and VITE_RAZORPAY_KEY_ID; build with npm run build |
-| DNS/SEO | Replace deployment placeholders and add final domain-specific favicon, robots.txt, sitemap.xml and Open Graph URL |
+## 7. Frontend improvements
 
-Final status: READY WITH WARNINGS
+- Checkout waits for server payment confirmation and polls persisted status; cart is retained on pending/failure.
+- Checkout request keys are reused across in-session retry attempts.
+- Profile editing is available; local auth state clears after unauthorized responses but survives transient non-auth server/network errors.
+- Category and cart/wishlist load errors are now visible with a category retry control.
+- Product and order status controls follow backend validation.
+- Frontend automated/component/browser testing is not configured.
+
+## 8. Tests and checks executed
+
+| Command/check | Result |
+|---|---|
+| `cd backend; npm test` | Passed: 4 test cases, 0 failures; includes role/ownership, product filters, checkout idempotency, invalid signature/amount, pending/captured state, webhook signature/deduplication, stock conflict/reconciliation |
+| `cd frontend; npm run build` | Passed: Vite production build (1,671 modules) |
+| `npm audit` in `backend` | Passed: 0 vulnerabilities |
+| `npm audit` in `frontend` | Passed: 0 vulnerabilities |
+| Production env guard with missing `DATABASE_URL` | Passed: startup rejected configuration as expected |
+| Source secret-pattern scan | Passed: no matching live credential/private-key patterns found; only `.env.example` templates are tracked |
+| `git diff --check` | Passed: no whitespace errors |
+| Lint/type check | Not configured |
+| PostgreSQL / Cloudinary / Razorpay network integration | Not run |
+| Browser responsive and live E2E tests | Not run |
+
+## 9. Remaining known issues
+
+- Live backend/frontend URLs and screenshots are placeholders; no deployment was performed.
+- PostgreSQL behavior and live Razorpay/Cloudinary integrations still require staging verification.
+- No automated payment refund flow; captured payments needing inventory remediation require admin action.
+- Securely provision the first production admin; production demo seeding is disabled.
+- Frontend lint/type/component/browser test tooling is not configured.
+- Admin collection endpoints are unpaginated and intended for the current task-scale dataset.
+
+## 10. Deployment readiness assessment
+
+**NOT READY.** The local code/build checks pass, but critical payment and deployment requirements are not verified against staging services. Deploy only after configuring secrets in Render/Vercel, provisioning the initial administrator safely, validating PostgreSQL schema/TLS, and completing a Razorpay Test Mode checkout plus signed webhook and Cloudinary upload against the deployed stack.

@@ -4,7 +4,7 @@ import { formatINR, getErrorMessage } from '../api/client';
 import { useStore } from '../context/StoreContext';
 
 export default function WishlistPage({ onToast }) {
-  const { wishlist, addToCart, toggleWishlist } = useStore();
+  const { wishlist, storeError, addToCart, toggleWishlist } = useStore();
 
   const handleMoveToCart = async (product) => {
     try {
@@ -38,6 +38,12 @@ export default function WishlistPage({ onToast }) {
           Continue Shopping
         </Link>
       </div>
+
+      {storeError && (
+        <div role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+          {storeError}
+        </div>
+      )}
 
       {wishlist.length === 0 ? (
         <div className="mt-8 rounded-3xl border border-slate-200 bg-white p-12 text-center">

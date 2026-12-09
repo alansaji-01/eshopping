@@ -30,6 +30,11 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
+    window.addEventListener('auramart:unauthorized', logout);
+    return () => window.removeEventListener('auramart:unauthorized', logout);
+  }, [logout]);
+
+  useEffect(() => {
     let active = true;
     async function verifySession() {
       if (!token) {
@@ -42,8 +47,8 @@ export function AuthProvider({ children }) {
           setUser(res.data.user);
           localStorage.setItem('auramart_user', JSON.stringify(res.data.user));
         }
-      } catch {
-        if (active) logout();
+      } catch (error) {
+        if (active && error.response?.status === 401) logout();
       } finally {
         if (active) setLoading(false);
       }
@@ -66,8 +71,17 @@ export function AuthProvider({ children }) {
     return res.data.user;
   };
 
+  const updateProfile = async (profile) => {
+    const res = await api.patch('/auth/me', profile);
+    setUser(res.data.user);
+    localStorage.setItem('auramart_user', JSON.stringify(res.data.user));
+    return res.data.user;
+  };
+
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, register, logout }}>
+    <AuthContext.Provider
+      value={{ user, token, loading, login, register, updateProfile, logout }}
+    >
       {children}
     </AuthContext.Provider>
   );

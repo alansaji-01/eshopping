@@ -95,6 +95,10 @@ export default function Navbar({ onOpenAddProduct }) {
                 <span className="hidden md:inline">Orders</span>
               </NavLink>
 
+              <NavLink to="/profile" className={navLinkClass}>
+                <span>Profile</span>
+              </NavLink>
+
               <NavLink to="/wishlist" className={navLinkClass}>
                 <div className="relative">
                   <Heart className="h-4 w-4" />
