@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # AuraMart — Role-Based E-Commerce Platform
 
 A full-stack role-based e-commerce web application built with **React + Vite + Tailwind CSS**, **Node.js + Express**, **PostgreSQL / SQLite**, **Cloudinary** (direct stream image uploads), and **Razorpay Test Mode** (with HMAC-SHA256 backend signature verification).
@@ -128,3 +129,6 @@ npm run dev
 ## Screenshots
 
 *(Add 2–3 screenshots from your live Vercel deployment before final submission: Storefront Grid, Cart / Razorpay Test Checkout, and Admin / Sales Dashboard.)*
+=======
+# ecommerce
+>>>>>>> origin/main
